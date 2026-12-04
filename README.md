@@ -106,13 +106,13 @@ disque persistant) : Turso est obligatoire en prod sur Vercel.
    Secrets and variables → Actions) :
    - `CRON_SECRET` : la même valeur que `.env.local`/prod.
    - `PULSAR_BASE_URL` : l'URL publique du site (ex. `https://pulsar.ton-domaine.com`).
-3. Le workflow `.github/workflows/poll-history.yml` (déjà dans le repo)
-   tourne alors automatiquement toutes les 10 minutes, peu importe où le
-   site est hébergé (Vercel ou VPS).
-4. Sur un VPS, tu peux préférer un crontab classique plutôt que GitHub
-   Actions :
+3. Le workflow `.github/workflows/poll-history.yml` permet de lancer un
+   relevé à la main (onglet Actions).
+4. En production, un minuteur du serveur fait le relevé toutes les 30 minutes
+   (la planification de GitHub Actions passait trop rarement). Ailleurs, un
+   crontab convient :
    ```cron
-   */10 * * * * curl -s -H "Authorization: Bearer <CRON_SECRET>" https://ton-domaine/api/cron/poll-history
+   */30 * * * * curl -s -H "Authorization: Bearer <CRON_SECRET>" https://ton-domaine/api/cron/poll-history
    ```
 
 ### 5.3 Importer ton historique existant

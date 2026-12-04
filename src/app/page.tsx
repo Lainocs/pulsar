@@ -66,7 +66,7 @@ export default async function Home() {
       </main>
 
       <footer className="colophon text-[0.95rem]">
-        <span>Les écoutes sont relevées toutes les 10 minutes.</span>
+        <span>Les écoutes sont relevées toutes les 30 minutes.</span>
         <a href="https://github.com/Lainocs/pulsar" target="_blank" rel="noopener noreferrer">
           Le code est sur GitHub
         </a>

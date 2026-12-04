@@ -1,10 +1,8 @@
 name: Poll Spotify listening history
 
 on:
-  schedule:
-    # Every 10 minutes. Spotify's recently-played endpoint only keeps the
-    # last 50 items, so this needs to run often enough not to miss plays.
-    - cron: "*/10 * * * *"
+  # Manual only: GitHub ran the schedule a few times a day at best. The server
+  # now polls every 30 minutes with a systemd timer.
   workflow_dispatch: {}
 
 jobs:
