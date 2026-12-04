@@ -102,15 +102,8 @@ disque persistant) : Turso est obligatoire en prod sur Vercel.
 ### 5.2 Activer le suivi continu
 
 1. Ajoute `CRON_SECRET` dans `.env.local` (encore un `openssl rand -hex 32`).
-2. Une fois déployé, configure deux secrets sur le repo GitHub (Settings →
-   Secrets and variables → Actions) :
-   - `CRON_SECRET` : la même valeur que `.env.local`/prod.
-   - `PULSAR_BASE_URL` : l'URL publique du site (ex. `https://pulsar.ton-domaine.com`).
-3. Le workflow `.github/workflows/poll-history.yml` permet de lancer un
-   relevé à la main (onglet Actions).
-4. En production, un minuteur du serveur fait le relevé toutes les 30 minutes
-   (la planification de GitHub Actions passait trop rarement). Ailleurs, un
-   crontab convient :
+2. En production, un minuteur du serveur fait le relevé toutes les 30 minutes.
+   Ailleurs, un crontab convient :
    ```cron
    */30 * * * * curl -s -H "Authorization: Bearer <CRON_SECRET>" https://ton-domaine/api/cron/poll-history
    ```
