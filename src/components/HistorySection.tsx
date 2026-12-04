@@ -9,7 +9,7 @@ export default function HistorySection({ stats }: { stats: ListeningStats }) {
       <section id="temps" className="block">
         <h2>Le temps passé</h2>
         <p className="lede">
-          Rien d&apos;enregistré pour l&apos;instant. Le relevé tourne toutes les 10 minutes, donc ça
+          Rien d&apos;enregistré pour l&apos;instant. Le relevé tourne toutes les 30 minutes, donc ça
           va se remplir tout seul. Pour avoir l&apos;historique complet d&apos;un coup, il y a{" "}
           <code className="mono">npm run import:history</code> avec l&apos;export Spotify.
         </p>

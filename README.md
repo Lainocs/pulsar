@@ -77,7 +77,7 @@ au-delà des 50 derniers titres joués. On reconstruit ça nous-mêmes avec une
 petite base **Turso (libSQL)**, alimentée de deux façons complémentaires :
 
 - **Suivi continu** : `/api/cron/poll-history` interroge "recently played"
-  et enregistre les nouvelles écoutes. À appeler toutes les ~10 min pour ne
+  et enregistre les nouvelles écoutes. À appeler toutes les ~30 min pour ne
   rien perdre (la fenêtre de 50 titres se remplit vite).
 - **Import ponctuel** : ton export Spotify **"Extended streaming history"**
   (des années d'historique avec le vrai temps écouté par écoute, pas juste

@@ -3,8 +3,8 @@ import { getRecentlyPlayed } from "@/lib/spotify/api";
 import { recordPlays, type PlayRecord } from "@/lib/history";
 
 /**
- * Meant to be hit every ~10 minutes by an external scheduler (see
- * .github/workflows/poll-history.yml, or a VPS crontab) — Spotify's
+ * Meant to be hit every ~30 minutes by a scheduler (a server
+ * timer, or a crontab) — Spotify's
  * recently-played endpoint only keeps the last 50 items, so polling
  * regularly is how a real listening history gets built over time.
  *
