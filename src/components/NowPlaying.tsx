@@ -5,7 +5,7 @@ import Image from "next/image";
 import type { CurrentlyPlaying } from "@/lib/spotify/types";
 import { formatDuration, timeAgo } from "@/lib/format";
 
-const POLL_MS = 7000;
+const POLL_MS = 30_000;
 
 export default function NowPlaying({ initialData }: { initialData: CurrentlyPlaying }) {
   const [data, setData] = useState<CurrentlyPlaying>(initialData);
@@ -15,6 +15,7 @@ export default function NowPlaying({ initialData }: { initialData: CurrentlyPlay
   useEffect(() => {
     let cancelled = false;
     async function poll() {
+      if (document.hidden) return; // a forgotten tab must not use up the quota
       try {
         const res = await fetch("/api/now-playing", { cache: "no-store" });
         const json = (await res.json()) as CurrentlyPlaying;
@@ -27,9 +28,11 @@ export default function NowPlaying({ initialData }: { initialData: CurrentlyPlay
       }
     }
     const interval = setInterval(poll, POLL_MS);
+    document.addEventListener("visibilitychange", poll);
     return () => {
       cancelled = true;
       clearInterval(interval);
+      document.removeEventListener("visibilitychange", poll);
     };
   }, []);
 

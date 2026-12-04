@@ -9,10 +9,19 @@ import type {
 
 const API_BASE = "https://api.spotify.com/v1";
 
+// After a 429 no call leaves the server until Retry-After has passed. Capped:
+// Spotify announces up to half a day, and one try per hour costs nothing.
+const MAX_PAUSE_SECONDS = 3600;
+let pausedUntil = 0;
+
 async function spotifyFetch<T>(
   path: string,
   revalidateSeconds?: number
 ): Promise<T | null> {
+  if (Date.now() < pausedUntil) {
+    throw new Error(`Spotify API ${path} skipped: paused after a 429`);
+  }
+
   const accessToken = await getAccessToken();
 
   const res = await fetch(`${API_BASE}${path}`, {
@@ -23,6 +32,10 @@ async function spotifyFetch<T>(
   });
 
   if (res.status === 204) return null; // e.g. nothing currently playing
+  if (res.status === 429) {
+    const retryAfter = Number(res.headers.get("retry-after")) || 60;
+    pausedUntil = Date.now() + Math.min(retryAfter, MAX_PAUSE_SECONDS) * 1000;
+  }
   if (!res.ok) {
     const body = await res.text();
     throw new Error(`Spotify API ${path} failed (${res.status}): ${body}`);
@@ -34,7 +47,29 @@ function pickImage(images: { url: string }[] | undefined): string | null {
   return images && images.length > 0 ? images[0].url : null;
 }
 
-export async function getNowPlaying(): Promise<CurrentlyPlaying> {
+// One answer shared by all visitors, so the number of open tabs does not change
+// the number of Spotify calls. Kept longer when nothing is playing.
+const LIVE_TTL_MS = 30_000;
+const IDLE_TTL_MS = 60_000;
+let shared: { expiresAt: number; value: Promise<CurrentlyPlaying> } | null = null;
+
+export function getNowPlaying(): Promise<CurrentlyPlaying> {
+  if (shared && Date.now() < shared.expiresAt) return shared.value;
+
+  const entry = { expiresAt: Date.now() + LIVE_TTL_MS, value: fetchNowPlaying() };
+  shared = entry;
+  entry.value.then(
+    (data) => {
+      if (!data.isPlaying) entry.expiresAt = Date.now() + IDLE_TTL_MS;
+    },
+    () => {
+      if (shared === entry) shared = null;
+    }
+  );
+  return entry.value;
+}
+
+async function fetchNowPlaying(): Promise<CurrentlyPlaying> {
   const current = await spotifyFetch<{
     is_playing: boolean;
     progress_ms: number | null;

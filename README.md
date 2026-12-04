@@ -10,8 +10,11 @@ stats.fm. Next.js 16 (App Router) + TypeScript, une seule identité Spotify
 - Toutes les données viennent de la **Spotify Web API**, appelée côté
   serveur (routes `app/api/*`) avec un refresh token que **toi seul**
   obtiens une fois via un mini flow OAuth (`/api/auth/login`).
-- `/api/now-playing` n'est jamais caché (`cache-control: no-store`) — le
-  widget "now playing" poll cette route toutes les 7s côté client.
+- `/api/now-playing` n'est pas caché par le navigateur, mais le serveur partage
+  une même réponse entre tous les visiteurs (30 s, 60 s si rien ne joue). Le
+  widget l'interroge toutes les 30 s, seulement quand l'onglet est visible.
+- Après un refus (429), le serveur n'appelle plus Spotify le temps demandé
+  (1 h au maximum).
 - `/api/top-artists`, `/api/top-tracks` et les stats agrégées sont mis en
   cache 1h côté serveur (Next Data Cache), pour rester large sous les
   limites de rate-limit de Spotify.
