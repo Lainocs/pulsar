@@ -1,27 +1,31 @@
 /**
- * Imports Spotify's "Extended streaming history" GDPR export into the
- * listening-history database, so stats aren't limited to whatever the
- * poller has accumulated since you set this up.
+ * Imports Spotify's "Extended streaming history" export into the listening
+ * history database.
  *
- * How to get the export: on Spotify, go to Account -> Privacy settings ->
- * "Request data" and pick *Extended streaming history* specifically (the
- * basic export doesn't include per-stream listening data). Spotify emails
- * a download link, but it can take several days to a couple of weeks to
- * arrive.
+ * Getting the export: spotify.com/account/privacy, tick "Extended streaming
+ * history" (the basic export has no per-play data), confirm the request in
+ * the email Spotify sends, then wait for the "ready to download" email. The
+ * link only works for 14 days.
  *
  * Usage:
- *   npm run import:history -- ./path/to/extracted/export/folder
+ *   npm run import:history -- ./export-folder --dry-run   # look, write nothing
+ *   npm run import:history -- ./export-folder             # import
  *
- * Looks for every "Streaming_History_Audio_*.json" file in that folder
- * (recursively) — podcast/video entries are skipped, we only track music.
- * Safe to re-run: duplicate plays are ignored via the DB's unique
- * constraint on (played_at, track_name, artist_name).
+ * The export is better than what the poller records (real listened time per
+ * play instead of the full track length), so inside the period the export
+ * covers, the polled plays are replaced by the export's. Polled plays after
+ * the export's last play are kept. Safe to re-run with the same or a newer
+ * export.
+ *
+ * Writes to TURSO_DATABASE_URL when set (from the environment or .env.local),
+ * otherwise to the local file ./data/pulsar.db. The target is printed first.
  */
 import { config as loadEnv } from "dotenv";
 loadEnv({ path: ".env.local" });
 
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
+import { getDb } from "../src/lib/db";
 import { recordPlays, type PlayRecord } from "../src/lib/history";
 
 interface RawStreamEntry {
@@ -34,6 +38,9 @@ interface RawStreamEntry {
 }
 
 const BATCH_SIZE = 500;
+// Spotify itself only counts a stream after 30 seconds. Shorter plays are
+// skips: they would add play counts and "listening days" for almost no time.
+const MIN_MS_PLAYED = 30_000;
 
 async function findHistoryFiles(dir: string): Promise<string[]> {
   const entries = await readdir(dir, { withFileTypes: true });
@@ -46,77 +53,114 @@ async function findHistoryFiles(dir: string): Promise<string[]> {
       files.push(full);
     }
   }
-  return files;
+  return files.sort();
 }
 
-function trackIdFromUri(uri: string | null): string | null {
-  if (!uri) return null;
-  const parts = uri.split(":");
-  return parts[parts.length - 1] || null;
+function trackIdFromUri(uri: string): string | null {
+  return uri.split(":").at(-1) || null;
+}
+
+function describeTarget(): string {
+  const url = process.env.TURSO_DATABASE_URL;
+  if (!url) return "local file ./data/pulsar.db";
+  try {
+    return `Turso ${new URL(url.replace(/^libsql:/, "https:")).host}`;
+  } catch {
+    return "Turso (TURSO_DATABASE_URL)";
+  }
+}
+
+async function readExport(files: string[]) {
+  const plays: PlayRecord[] = [];
+  let raw = 0;
+  let notMusic = 0;
+  let tooShort = 0;
+
+  for (const file of files) {
+    const entries = JSON.parse(await readFile(file, "utf-8")) as RawStreamEntry[];
+    raw += entries.length;
+    for (const entry of entries) {
+      if (!entry.master_metadata_track_name || !entry.spotify_track_uri) {
+        notMusic++; // podcast, video or local file
+        continue;
+      }
+      if (entry.ms_played < MIN_MS_PLAYED) {
+        tooShort++;
+        continue;
+      }
+      plays.push({
+        // Same format as polled plays ("…T07:17:43.000Z"), so string
+        // comparison and the unique constraint behave the same for both.
+        playedAt: new Date(entry.ts).toISOString(),
+        trackId: trackIdFromUri(entry.spotify_track_uri),
+        trackName: entry.master_metadata_track_name,
+        artistName: entry.master_metadata_album_artist_name ?? "Unknown",
+        albumName: entry.master_metadata_album_album_name,
+        durationMs: entry.ms_played, // the export has no track length
+        msPlayed: entry.ms_played, // real listened time
+        source: "import",
+      });
+    }
+  }
+
+  plays.sort((a, b) => a.playedAt.localeCompare(b.playedAt));
+  return { plays, raw, notMusic, tooShort };
 }
 
 async function main() {
-  const dir = process.argv[2];
+  const args = process.argv.slice(2);
+  const dryRun = args.includes("--dry-run");
+  const dir = args.find((a) => !a.startsWith("--"));
+
   if (!dir) {
-    console.error("Usage: npm run import:history -- ./path/to/extracted/export/folder");
+    console.error("Usage: npm run import:history -- ./export-folder [--dry-run]");
     process.exit(1);
   }
-
-  const dirStat = await stat(dir).catch(() => null);
-  if (!dirStat?.isDirectory()) {
-    console.error(`Not a directory: ${dir}`);
+  if (!(await stat(dir).catch(() => null))?.isDirectory()) {
+    console.error(`Not a folder: ${dir}`);
     process.exit(1);
   }
 
   const files = await findHistoryFiles(dir);
   if (files.length === 0) {
-    console.error(`No Streaming_History_Audio_*.json files found under ${dir}`);
+    console.error(`No Streaming_History_Audio_*.json under ${dir}`);
     process.exit(1);
   }
-  console.log(`Found ${files.length} history file(s).`);
 
-  let totalRaw = 0;
-  let totalSkipped = 0;
-  let totalInserted = 0;
-  let batch: PlayRecord[] = [];
+  const { plays, raw, notMusic, tooShort } = await readExport(files);
+  if (plays.length === 0) {
+    console.error("No music plays in this export, nothing to do.");
+    process.exit(1);
+  }
+  const from = plays[0].playedAt;
+  const to = plays[plays.length - 1].playedAt;
 
-  async function flush() {
-    if (batch.length === 0) return;
-    const { inserted } = await recordPlays(batch);
-    totalInserted += inserted;
-    batch = [];
+  const db = await getDb();
+  const window = { sql: "FROM plays WHERE source = 'poll' AND played_at >= ? AND played_at <= ?", args: [from, to] };
+  const polled = await db.execute({ sql: `SELECT COUNT(*) AS n ${window.sql}`, args: window.args });
+  const pollCount = Number(polled.rows[0]?.n ?? 0);
+
+  console.log(`Target:        ${describeTarget()}`);
+  console.log(`Files:         ${files.length}`);
+  console.log(`Entries:       ${raw} (${notMusic} podcasts/videos, ${tooShort} under 30 s, skipped)`);
+  console.log(`Music plays:   ${plays.length}, from ${from.slice(0, 10)} to ${to.slice(0, 10)}`);
+  console.log(`Polled plays in that period, to be replaced: ${pollCount}`);
+
+  if (dryRun) {
+    console.log("\nDry run: nothing written.");
+    return;
   }
 
-  for (const file of files) {
-    const raw = JSON.parse(await readFile(file, "utf-8")) as RawStreamEntry[];
-    totalRaw += raw.length;
-
-    for (const entry of raw) {
-      if (!entry.master_metadata_track_name || !entry.spotify_track_uri) {
-        totalSkipped++; // podcast/video/local-file entry — not music we can attribute
-        continue;
-      }
-
-      batch.push({
-        playedAt: entry.ts,
-        trackId: trackIdFromUri(entry.spotify_track_uri),
-        trackName: entry.master_metadata_track_name,
-        artistName: entry.master_metadata_album_artist_name ?? "Unknown",
-        albumName: entry.master_metadata_album_album_name,
-        durationMs: entry.ms_played, // real track length isn't in the export
-        msPlayed: entry.ms_played, // this IS the real listened duration
-        source: "import",
-      });
-
-      if (batch.length >= BATCH_SIZE) {
-        process.stdout.write(`\rImporting… ${totalInserted} new rows so far`);
-        await flush();
-      }
-    }
+  // Insert first, delete after: if the import stops halfway, the worst case
+  // is a few double-counted days until it is run again, never lost plays.
+  let inserted = 0;
+  for (let i = 0; i < plays.length; i += BATCH_SIZE) {
+    inserted += (await recordPlays(plays.slice(i, i + BATCH_SIZE))).inserted;
+    process.stdout.write(`\rInserting… ${Math.min(i + BATCH_SIZE, plays.length)}/${plays.length}`);
   }
-  await flush();
+  const deleted = await db.execute({ sql: `DELETE ${window.sql}`, args: window.args });
 
-  console.log(`\n\nDone. ${totalRaw} raw entries, ${totalSkipped} skipped (podcasts/video), ${totalInserted} new plays recorded.`);
+  console.log(`\n\nDone: ${inserted} new plays, ${deleted.rowsAffected} polled plays replaced.`);
 }
 
 main().catch((err) => {

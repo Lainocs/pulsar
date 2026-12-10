@@ -110,19 +110,28 @@ disque persistant) : Turso est obligatoire en prod sur Vercel.
 
 ### 5.3 Importer ton historique existant
 
-1. Sur Spotify : Compte → Confidentialité → "Demander mes données" → coche
-   spécifiquement **Extended streaming history** (l'export basique ne
-   contient pas le détail par écoute). Spotify met souvent plusieurs jours
-   à envoyer le lien de téléchargement — lance la demande le plus tôt
-   possible.
-2. Une fois le zip reçu et dézippé :
+1. Sur spotify.com/account/privacy, coche **Historique de streaming
+   étendu** (l'export de base n'a pas le détail par écoute), puis confirme
+   la demande dans le mail que Spotify envoie. Le lien de téléchargement
+   arrive quelques jours plus tard et **ne marche que 14 jours** :
+   télécharge le zip tout de suite.
+2. Dézippe-le, mets `TURSO_DATABASE_URL` et `TURSO_AUTH_TOKEN` dans
+   `.env.local` (sinon le script écrit dans `./data/pulsar.db`, que le site
+   en prod ne lit pas), puis regarde d'abord ce qu'il va faire :
    ```bash
-   npm run import:history -- ./chemin/vers/le/dossier/dézippé
+   npm run import:history -- ./chemin/vers/le/dossier --dry-run
    ```
-3. Le script trouve tous les `Streaming_History_Audio_*.json`, ignore les
-   podcasts/vidéos, et insère les écoutes musicales (déduplication
-   automatique si tu le relances). Sûr à relancer si Spotify t'envoie un
-   nouvel export plus tard.
+   Il affiche la base visée, le nombre d'écoutes, la période couverte et
+   combien d'écoutes relevées seront remplacées. Rien n'est écrit.
+3. Si c'est bon, lance l'import pour de vrai :
+   ```bash
+   npm run import:history -- ./chemin/vers/le/dossier
+   ```
+   Sur la période couverte par l'export, les écoutes relevées sont
+   remplacées par celles de l'export, qui ont le vrai temps écouté. Les
+   relevés plus récents que l'export sont gardés. Les podcasts, vidéos et
+   écoutes de moins de 30 s (des titres passés) sont ignorés. Relancer le
+   script, avec le même export ou un plus récent, ne crée pas de doublons.
 
 ## Déploiement
 
