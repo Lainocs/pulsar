@@ -9,10 +9,14 @@ import type {
 
 const API_BASE = "https://api.spotify.com/v1";
 
-// After a 429 no call leaves the server until Retry-After has passed. Capped:
+// After a 429 that endpoint isn't called until Retry-After has passed. Capped:
 // Spotify announces up to half a day, and one try per hour costs nothing.
+// The pause is per endpoint: Spotify's quota rejects some endpoints while
+// others keep answering (currently-playing went through while every top/
+// library call got a 429), so one refusal must not silence the live track.
 const MAX_PAUSE_SECONDS = 3600;
-let pausedUntil = 0;
+const pausedUntil = new Map<string, number>();
+const endpointOf = (path: string) => path.split("?")[0];
 
 // Last good answer per path. Spotify's app quota rejects calls in bursts
 // (QUOTA_EXCEEDED) while answering fine most of the time, so during a pause
@@ -42,7 +46,7 @@ async function spotifyFetchFresh<T>(
   path: string,
   revalidateSeconds?: number
 ): Promise<T | null> {
-  if (Date.now() < pausedUntil) {
+  if (Date.now() < (pausedUntil.get(endpointOf(path)) ?? 0)) {
     throw new Error(`Spotify API ${path} skipped: paused after a 429`);
   }
 
@@ -58,7 +62,7 @@ async function spotifyFetchFresh<T>(
   if (res.status === 204) return null; // e.g. nothing currently playing
   if (res.status === 429) {
     const retryAfter = Number(res.headers.get("retry-after")) || 60;
-    pausedUntil = Date.now() + Math.min(retryAfter, MAX_PAUSE_SECONDS) * 1000;
+    pausedUntil.set(endpointOf(path), Date.now() + Math.min(retryAfter, MAX_PAUSE_SECONDS) * 1000);
     console.warn(`[spotify] 429 on ${path}, Retry-After ${retryAfter}s`);
   }
   if (!res.ok) {
@@ -120,9 +124,10 @@ async function fetchNowPlaying(): Promise<CurrentlyPlaying> {
 
   // Nothing playing right now — fall back to the last played track so the
   // widget never shows an empty state on a public profile.
+  // If that endpoint is refused, "nothing playing" is still a true answer.
   const recent = await spotifyFetch<{
     items: { played_at: string; track: SpotifyTrack }[];
-  }>("/me/player/recently-played?limit=1");
+  }>("/me/player/recently-played?limit=1").catch(() => null);
 
   const last = recent?.items?.[0];
   if (!last) {
