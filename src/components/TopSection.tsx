@@ -78,7 +78,7 @@ export default function TopSection({
             ))}
           </ol>
         ) : (
-          !loading && <p className="muted">Pas assez de données sur cette période.</p>
+          !loading && <p className="muted">Spotify ne renvoie rien pour cette période en ce moment. Ça revient tout seul.</p>
         )}
 
         <h3 className="mt-12">Morceaux</h3>
@@ -89,7 +89,7 @@ export default function TopSection({
             ))}
           </ol>
         ) : (
-          !loading && <p className="muted">Pas assez de données sur cette période.</p>
+          !loading && <p className="muted">Spotify ne renvoie rien pour cette période en ce moment. Ça revient tout seul.</p>
         )}
       </div>
     </section>

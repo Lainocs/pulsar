@@ -50,27 +50,43 @@ export interface ListeningStats {
   dailyActivity: { day: string; minutes: number }[]; // last ~20 weeks, for a heatmap
 }
 
+// Polled plays carry no real listened time, only the full track length, so a
+// track skipped after 15 seconds would count as a full listen (33 skips of
+// one song once made it the top track). played_at marks when a play ended, so
+// a play can't have lasted longer than the time since the previous one ended.
+const LISTENED = `
+  WITH p AS (
+    SELECT *, MIN(
+      ms_played,
+      COALESCE(
+        CAST((julianday(played_at) - julianday(LAG(played_at) OVER (ORDER BY played_at))) * 86400000 AS INTEGER),
+        ms_played
+      )
+    ) AS listened_ms
+    FROM plays
+  )`;
+
 export async function getListeningStats(): Promise<ListeningStats> {
   const db = await getDb();
 
   const [totals, artists, tracks, albums, daily, distinctDays] = await Promise.all([
-    db.execute(`SELECT SUM(ms_played) AS ms, MIN(played_at) AS earliest FROM plays`),
-    db.execute(`
-      SELECT artist_name AS name, SUM(ms_played) AS ms, COUNT(*) AS plays
-      FROM plays GROUP BY artist_name ORDER BY ms DESC LIMIT 8
+    db.execute(`${LISTENED} SELECT SUM(listened_ms) AS ms, MIN(played_at) AS earliest FROM p`),
+    db.execute(`${LISTENED}
+      SELECT artist_name AS name, SUM(listened_ms) AS ms, COUNT(*) AS plays
+      FROM p GROUP BY artist_name ORDER BY ms DESC LIMIT 8
     `),
-    db.execute(`
-      SELECT track_name AS name, artist_name AS artist, SUM(ms_played) AS ms, COUNT(*) AS plays
-      FROM plays GROUP BY track_name, artist_name ORDER BY ms DESC LIMIT 8
+    db.execute(`${LISTENED}
+      SELECT track_name AS name, artist_name AS artist, SUM(listened_ms) AS ms, COUNT(*) AS plays
+      FROM p GROUP BY track_name, artist_name ORDER BY ms DESC LIMIT 8
     `),
-    db.execute(`
-      SELECT album_name AS name, artist_name AS artist, SUM(ms_played) AS ms, COUNT(*) AS plays
-      FROM plays WHERE album_name IS NOT NULL
+    db.execute(`${LISTENED}
+      SELECT album_name AS name, artist_name AS artist, SUM(listened_ms) AS ms, COUNT(*) AS plays
+      FROM p WHERE album_name IS NOT NULL
       GROUP BY album_name, artist_name ORDER BY ms DESC LIMIT 8
     `),
-    db.execute(`
-      SELECT date(played_at) AS day, SUM(ms_played) AS ms
-      FROM plays WHERE played_at >= date('now', '-140 days')
+    db.execute(`${LISTENED}
+      SELECT date(played_at) AS day, SUM(listened_ms) AS ms
+      FROM p WHERE played_at >= date('now', '-200 days')
       GROUP BY day ORDER BY day
     `),
     db.execute(`SELECT DISTINCT date(played_at) AS day FROM plays ORDER BY day DESC`),
