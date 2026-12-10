@@ -3,7 +3,7 @@ import TopSection from "@/components/TopSection";
 import HistorySection from "@/components/HistorySection";
 import { getNowPlaying, getStatsSummary, getTopArtists, getTopTracks } from "@/lib/spotify/api";
 import { getListeningStats, type ListeningStats } from "@/lib/history";
-import type { StatsSummary } from "@/lib/spotify/types";
+import type { CurrentlyPlaying, StatsSummary } from "@/lib/spotify/types";
 import { formatNumber } from "@/lib/format";
 
 const EMPTY_HISTORY: ListeningStats = {
@@ -23,28 +23,38 @@ const EMPTY_HISTORY: ListeningStats = {
 // lib/spotify/api.ts revalidateSeconds), so Spotify's rate limits stay safe.
 export const dynamic = "force-dynamic";
 
+const SPOTIFY_ENV = ["SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET", "SPOTIFY_REFRESH_TOKEN"];
+
+const NOTHING_PLAYING: CurrentlyPlaying = { isPlaying: false, isLive: false, progressMs: 0, track: null };
+
+function valueOr<T>(result: PromiseSettledResult<T>, fallback: T, label: string): T {
+  if (result.status === "fulfilled") return result.value;
+  console.error(`[page] ${label}:`, result.reason);
+  return fallback;
+}
+
 export default async function Home() {
-  let data;
-  try {
-    const [nowPlaying, stats, artists, tracks] = await Promise.all([
-      getNowPlaying(),
-      getStatsSummary(),
-      getTopArtists("medium_term", 8),
-      getTopTracks("medium_term", 10),
-    ]);
-    data = { nowPlaying, stats, artists, tracks };
-  } catch (err) {
-    console.error("[page] Spotify not configured yet:", err);
+  // Only a missing variable means "not set up". Any other Spotify failure
+  // (429, expired token, outage) still renders the page with what we have.
+  const missing = SPOTIFY_ENV.filter((name) => !process.env[name]);
+  if (missing.length > 0) {
+    console.error("[page] missing env:", missing.join(", "));
     return <SetupNotice />;
   }
-  const { nowPlaying, stats, artists, tracks } = data;
 
-  let history = EMPTY_HISTORY;
-  try {
-    history = await getListeningStats();
-  } catch (err) {
-    console.error("[page] listening-history DB not reachable:", err);
-  }
+  const [nowPlayingR, statsR, artistsR, tracksR, historyR] = await Promise.allSettled([
+    getNowPlaying(),
+    getStatsSummary(),
+    getTopArtists("medium_term", 8),
+    getTopTracks("medium_term", 10),
+    getListeningStats(),
+  ]);
+  const nowPlaying = valueOr(nowPlayingR, NOTHING_PLAYING, "now playing");
+  const stats = valueOr<StatsSummary | null>(statsR, null, "stats");
+  const artists = valueOr(artistsR, [], "top artists");
+  const tracks = valueOr(tracksR, [], "top tracks");
+  const history = valueOr(historyR, EMPTY_HISTORY, "listening-history DB");
+  const spotifyDown = [nowPlayingR, statsR, artistsR, tracksR].some((r) => r.status === "rejected");
 
   return (
     <div className="page">
@@ -58,11 +68,17 @@ export default async function Home() {
         </nav>
       </header>
 
+      {spotifyDown && (
+        <p className="mono muted" style={{ paddingTop: 14 }}>
+          Spotify ne répond pas pour l&apos;instant, une partie de la page est vide. Ça revient tout seul.
+        </p>
+      )}
+
       <main>
         <NowPlaying initialData={nowPlaying} />
         <HistorySection stats={history} />
         <TopSection initialArtists={artists} initialTracks={tracks} />
-        <AccountNotes stats={stats} />
+        {stats && <AccountNotes stats={stats} />}
       </main>
 
       <footer className="colophon text-[0.95rem]">

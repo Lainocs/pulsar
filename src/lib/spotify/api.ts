@@ -14,7 +14,31 @@ const API_BASE = "https://api.spotify.com/v1";
 const MAX_PAUSE_SECONDS = 3600;
 let pausedUntil = 0;
 
+// Last good answer per path. Spotify's app quota rejects calls in bursts
+// (QUOTA_EXCEEDED) while answering fine most of the time, so during a pause
+// or a failure the site shows the last known data instead of nothing.
+// Not for currently-playing: a stale "playing now" would be a lie.
+const lastGood = new Map<string, unknown>();
+const NO_STALE = ["/me/player/currently-playing"];
+
 async function spotifyFetch<T>(
+  path: string,
+  revalidateSeconds?: number
+): Promise<T | null> {
+  try {
+    const data = await spotifyFetchFresh<T>(path, revalidateSeconds);
+    lastGood.set(path, data);
+    return data;
+  } catch (err) {
+    if (lastGood.has(path) && !NO_STALE.some((p) => path.startsWith(p))) {
+      console.warn(`[spotify] serving last good answer for ${path}:`, String(err));
+      return lastGood.get(path) as T | null;
+    }
+    throw err;
+  }
+}
+
+async function spotifyFetchFresh<T>(
   path: string,
   revalidateSeconds?: number
 ): Promise<T | null> {
@@ -35,6 +59,7 @@ async function spotifyFetch<T>(
   if (res.status === 429) {
     const retryAfter = Number(res.headers.get("retry-after")) || 60;
     pausedUntil = Date.now() + Math.min(retryAfter, MAX_PAUSE_SECONDS) * 1000;
+    console.warn(`[spotify] 429 on ${path}, Retry-After ${retryAfter}s`);
   }
   if (!res.ok) {
     const body = await res.text();
