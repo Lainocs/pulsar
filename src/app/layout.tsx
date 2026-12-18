@@ -14,9 +14,15 @@ const plexMono = IBM_Plex_Mono({
   weight: ["400", "500"],
 });
 
+const description = "Ce que j'écoute en ce moment, et ce que j'ai écouté avant. Relevé tout seul depuis Spotify.";
+
 export const metadata: Metadata = {
+  metadataBase: new URL("https://pulsar.lainocs.fr"),
   title: "pulsar",
-  description: "Ce que j'écoute en ce moment, et ce que j'ai écouté avant. Relevé tout seul depuis Spotify.",
+  description,
+  alternates: { canonical: "/" },
+  openGraph: { type: "website", url: "/", siteName: "pulsar", locale: "fr_FR", title: "pulsar", description },
+  twitter: { card: "summary_large_image", title: "pulsar", description },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
