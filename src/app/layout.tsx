@@ -18,11 +18,11 @@ const description = "Ce que j'écoute en ce moment, et ce que j'ai écouté avan
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://pulsar.lainocs.fr"),
-  title: "pulsar",
+  title: "pulsar : ce que j'écoute en ce moment",
   description,
   alternates: { canonical: "/" },
-  openGraph: { type: "website", url: "/", siteName: "pulsar", locale: "fr_FR", title: "pulsar", description },
-  twitter: { card: "summary_large_image", title: "pulsar", description },
+  openGraph: { type: "website", url: "/", siteName: "pulsar", locale: "fr_FR", title: "pulsar : ce que j'écoute en ce moment", description },
+  twitter: { card: "summary_large_image", title: "pulsar : ce que j'écoute en ce moment", description },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
