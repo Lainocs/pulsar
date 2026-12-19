@@ -1,118 +1,68 @@
+import Frame from "@/components/Frame";
+import Listening from "@/components/Listening";
 import NowPlaying from "@/components/NowPlaying";
-import TopSection from "@/components/TopSection";
-import HistorySection from "@/components/HistorySection";
-import { getNowPlaying, getStatsSummary, getTopArtists, getTopTracks } from "@/lib/spotify/api";
-import { getListeningStats, type ListeningStats } from "@/lib/history";
-import type { CurrentlyPlaying, StatsSummary } from "@/lib/spotify/types";
-import { formatNumber } from "@/lib/format";
+import Recent from "@/components/Recent";
+import Years from "@/components/Years";
+import { getHistory, listPeriods } from "@/lib/listening";
+import { getLastRecorded, getNowPlaying } from "@/lib/spotify/api";
 
-const EMPTY_HISTORY: ListeningStats = {
-  totalMinutes: 0,
-  trackedDays: 0,
-  currentStreakDays: 0,
-  earliestPlayedAt: null,
-  topArtists: [],
-  topTracks: [],
-  topAlbums: [],
-  dailyActivity: [],
-};
-
-// This route renders dynamically on every request because getNowPlaying()
-// always fetches fresh (`cache: "no-store"`). The top-artists/top-tracks/
-// stats calls still hit Next's fetch cache independently (see
-// lib/spotify/api.ts revalidateSeconds), so Spotify's rate limits stay safe.
+// The live track and the listening history both change between two visits.
 export const dynamic = "force-dynamic";
 
 const SPOTIFY_ENV = ["SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET", "SPOTIFY_REFRESH_TOKEN"];
 
-const NOTHING_PLAYING: CurrentlyPlaying = { isPlaying: false, isLive: false, progressMs: 0, track: null };
-
-function valueOr<T>(result: PromiseSettledResult<T>, fallback: T, label: string): T {
-  if (result.status === "fulfilled") return result.value;
-  console.error(`[page] ${label}:`, result.reason);
-  return fallback;
-}
-
-export default async function Home() {
-  // Only a missing variable means "not set up". Any other Spotify failure
-  // (429, expired token, outage) still renders the page with what we have.
+export default async function Home({
+  searchParams,
+}: {
+  searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
+}) {
+  // Only a missing variable means "not set up". A Spotify failure (429,
+  // expired token, outage) still renders the page: the history is ours.
   const missing = SPOTIFY_ENV.filter((name) => !process.env[name]);
   if (missing.length > 0) {
     console.error("[page] missing env:", missing.join(", "));
     return <SetupNotice />;
   }
 
-  const [nowPlayingR, statsR, artistsR, tracksR, historyR] = await Promise.allSettled([
-    getNowPlaying(),
-    getStatsSummary(),
-    getTopArtists("medium_term", 8),
-    getTopTracks("medium_term", 10),
-    getListeningStats(),
+  const [{ periode }, { plays, firstDayOf }, nowPlaying] = await Promise.all([
+    searchParams,
+    getHistory(),
+    getNowPlaying().catch((err) => {
+      console.error("[page] now playing:", err);
+      return getLastRecorded();
+    }),
   ]);
-  const nowPlaying = valueOr(nowPlayingR, NOTHING_PLAYING, "now playing");
-  const stats = valueOr<StatsSummary | null>(statsR, null, "stats");
-  const artists = valueOr(artistsR, [], "top artists");
-  const tracks = valueOr(tracksR, [], "top tracks");
-  const history = valueOr(historyR, EMPTY_HISTORY, "listening-history DB");
-  const spotifyDown = [nowPlayingR, statsR, artistsR, tracksR].some((r) => r.status === "rejected");
+  const periods = listPeriods(plays);
+  const period = periods.find((p) => p.slug === periode) ?? periods[0];
 
   return (
-    <div className="page">
-      <header className="masthead">
-        <a href="#now" className="wordmark">
-          pulsar
-        </a>
-        <nav className="text-[0.95rem]">
-          <a href="#temps">le temps passé</a>
-          <a href="#classement">le classement</a>
-        </nav>
-      </header>
-
-      {spotifyDown && (
-        <p className="mono muted" style={{ paddingTop: 14 }}>
-          Spotify ne répond pas pour l&apos;instant, une partie de la page est vide. Ça revient tout seul.
-        </p>
-      )}
-
+    <Frame>
       <main>
         <NowPlaying initialData={nowPlaying} />
-        <HistorySection stats={history} />
-        <TopSection initialArtists={artists} initialTracks={tracks} />
-        {stats && <AccountNotes stats={stats} />}
+        {plays.length > 0 ? (
+          <>
+            <Listening all={plays} firstDayOf={firstDayOf} periods={periods} period={period} />
+            <Years plays={plays} />
+            <Recent plays={plays} />
+          </>
+        ) : (
+          <section id="ecoutes" className="block">
+            <h2>Ce que j&apos;ai écouté</h2>
+            <p className="lede">
+              Rien d&apos;enregistré pour l&apos;instant. Le relevé tourne toutes les 30 minutes, donc ça
+              va se remplir tout seul. Pour avoir l&apos;historique complet d&apos;un coup, il y a{" "}
+              <code className="mono">npm run import:history</code> avec l&apos;export Spotify.
+            </p>
+          </section>
+        )}
       </main>
-
-      <footer className="colophon text-[0.95rem]">
-        <span>Les écoutes sont relevées toutes les 30 minutes.</span>
-        <a href="https://github.com/Lainocs/pulsar" target="_blank" rel="noopener noreferrer">
-          Le code est sur GitHub
-        </a>
-      </footer>
-    </div>
-  );
-}
-
-function AccountNotes({ stats }: { stats: StatsSummary }) {
-  const genres = stats.genreBreakdown.slice(0, 6).map((g) => g.genre);
-  return (
-    <section className="block">
-      <h3>En vrac</h3>
-      <p className="lede" style={{ marginTop: 0 }}>
-        <strong>{formatNumber(stats.savedTrackCount)}</strong> titres likés,{" "}
-        <strong>{formatNumber(stats.followedArtistCount)}</strong> artistes suivis,{" "}
-        <strong>{formatNumber(stats.playlistCount)}</strong> playlists. Les 50 derniers morceaux
-        représentent <strong>{formatNumber(stats.recentMinutes)}</strong> minutes.
-        {genres.length > 0 && <> Les genres qui reviennent le plus : {genres.join(", ")}.</>}
-      </p>
-    </section>
+    </Frame>
   );
 }
 
 function SetupNotice() {
   return (
-    <div className="page">
-      <header className="masthead">
-        <span className="wordmark">pulsar</span>
-      </header>
+    <Frame nav={false}>
       <main className="now">
         <h1 className="now-intro">Pas encore branché.</h1>
         <p className="lede">
@@ -122,6 +72,6 @@ function SetupNotice() {
           <code className="mono">/api/auth/login?key=…</code> pour récupérer le refresh token.
         </p>
       </main>
-    </div>
+    </Frame>
   );
 }

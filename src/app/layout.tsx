@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Newsreader, IBM_Plex_Mono } from "next/font/google";
 import "./globals.css";
 
@@ -23,6 +23,13 @@ export const metadata: Metadata = {
   alternates: { canonical: "/" },
   openGraph: { type: "website", url: "/", siteName: "pulsar", locale: "fr_FR", title: "pulsar : ce que j'écoute en ce moment", description },
   twitter: { card: "summary_large_image", title: "pulsar : ce que j'écoute en ce moment", description },
+};
+
+export const viewport: Viewport = {
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#f3efe6" },
+    { media: "(prefers-color-scheme: dark)", color: "#171614" },
+  ],
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

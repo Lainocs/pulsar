@@ -18,6 +18,7 @@ export default function NowPlaying({ initialData }: { initialData: CurrentlyPlay
       if (document.hidden) return; // a forgotten tab must not use up the quota
       try {
         const res = await fetch("/api/now-playing", { cache: "no-store" });
+        if (!res.ok) return;
         const json = (await res.json()) as CurrentlyPlaying;
         if (cancelled) return;
         setData(json);
@@ -55,7 +56,7 @@ export default function NowPlaying({ initialData }: { initialData: CurrentlyPlay
 
   return (
     <section className="now" id="now">
-      <h1 className="now-intro">{intro}</h1>
+      <h1 className="now-intro" suppressHydrationWarning>{intro}</h1>
 
       {track && (
         <div className="now-card">
@@ -65,14 +66,19 @@ export default function NowPlaying({ initialData }: { initialData: CurrentlyPlay
             )}
           </div>
           <div className="min-w-0">
-            <div className={`now-status mono muted ${isPlaying ? "is-playing" : ""}`}>
-              {isLive && <span className="live" />}
-              {isLive ? (isPlaying ? "en lecture" : "en pause") : "hors ligne"}
-            </div>
+            {isLive && (
+              <div className={`now-status mono muted ${isPlaying ? "is-playing" : ""}`}>
+                <span className="live" />
+                {isPlaying ? "en lecture" : "en pause"}
+              </div>
+            )}
             <a href={track.url} target="_blank" rel="noopener noreferrer" className="now-title truncate">
               {track.name}
             </a>
-            <div className="muted truncate">{track.artists}</div>
+            <div className="muted truncate">
+              {track.artists}
+              {track.albumName && track.albumName !== track.name && <>, <i>{track.albumName}</i></>}
+            </div>
             {isLive && (
               <>
                 <div className="bar">

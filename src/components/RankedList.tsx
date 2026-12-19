@@ -1,36 +1,52 @@
-import { formatNumber } from "@/lib/format";
+import Link from "next/link";
+import Cover from "@/components/Cover";
+import type { Ranked } from "@/lib/listening";
+import { artistHref, formatListening, plural, trackHref } from "@/lib/format";
 
 export default function RankedList({
   title,
+  kind,
   items,
+  covers,
+  start = 1,
+  hideArtist = false,
 }: {
   title: string;
-  items: { primary: string; secondary?: string; minutes: number }[];
+  kind: "artist" | "track" | "album";
+  items: Ranked[];
+  covers: Map<string, string>;
+  start?: number;
+  hideArtist?: boolean;
 }) {
+  if (items.length === 0) return null;
   return (
-    <div>
-      <h3 className="flex justify-between items-baseline">
-        {title}
-        <span className="mono muted" style={{ fontWeight: 400 }}>
-          min
-        </span>
-      </h3>
-      {items.length === 0 ? (
-        <p className="muted">Pas encore assez de données.</p>
-      ) : (
-        <ol className="ranked">
-          {items.map((item, i) => (
-            <li key={`${item.primary}-${item.secondary ?? ""}`}>
-              <span className="mono muted">{i + 1}</span>
+    <div className="min-w-0">
+      <h3>{title}</h3>
+      <ol className="ranked" start={start}>
+        {items.map((item, i) => (
+          <li key={item.key}>
+            <span className="mono muted">{start + i}</span>
+            <Cover url={covers.get(item.trackId ?? "")} sizes="40px" />
+            <span className="min-w-0">
               <span className="name">
-                {item.primary}
-                {item.secondary && <span className="sub">{item.secondary}</span>}
+                {kind === "artist" ? (
+                  <Link href={artistHref(item.artistKey)} prefetch={false}>{item.name}</Link>
+                ) : kind === "track" && item.trackId ? (
+                  <a href={trackHref(item.trackId)} target="_blank" rel="noopener noreferrer">{item.name}</a>
+                ) : (
+                  item.name
+                )}
               </span>
-              <span className="mono">{formatNumber(item.minutes)}</span>
-            </li>
-          ))}
-        </ol>
-      )}
+              {kind !== "artist" && !hideArtist && (
+                <span className="sub">
+                  <Link href={artistHref(item.artistKey)} prefetch={false}>{item.artist}</Link>
+                </span>
+              )}
+            </span>
+            <span className="mono" title={plural(item.plays, "écoute")}>{formatListening(item.ms)}</span>
+          </li>
+        ))}
+      </ol>
     </div>
   );
 }

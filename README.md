@@ -1,29 +1,27 @@
 # Pulsar
 
-Dashboard personnel de stats Spotify — now playing en direct, top artistes
-en cartes immersives, top titres, et un vrai historique d'écoute façon
-stats.fm. Next.js 16 (App Router) + TypeScript, une seule identité Spotify
-(la tienne), pas de login visiteur : le profil est public en lecture seule.
+Mon site perso de stats Spotify : ce que j'écoute en direct, et tout mon
+historique d'écoute, par période, par année et par artiste. Next.js 16 (App
+Router) + TypeScript, une seule identité Spotify (la tienne), pas de login
+visiteur : le site est public en lecture seule.
 
 ## Comment ça marche
 
-- Toutes les données viennent de la **Spotify Web API**, appelée côté
-  serveur (routes `app/api/*`) avec un refresh token que **toi seul**
-  obtiens une fois via un mini flow OAuth (`/api/auth/login`).
+- **L'historique est à nous.** Chaque écoute est une ligne dans une petite base
+  SQLite (voir section 5). Tous les classements et graphiques en sortent
+  (`src/lib/listening.ts`), pas des « tops » de Spotify, dont la formule n'est
+  pas publique. La table est gardée en mémoire et relue seulement quand elle change.
+- Les jours et les heures sont ceux de Paris. Une écoute de moins de 30 s ne
+  compte pas.
+- **L'API Spotify ne sert qu'à deux choses** : le morceau en cours et le relevé
+  des dernières écoutes. Si elle refuse, le reste du site marche quand même.
 - `/api/now-playing` n'est pas caché par le navigateur, mais le serveur partage
   une même réponse entre tous les visiteurs (30 s, 60 s si rien ne joue). Le
   widget l'interroge toutes les 30 s, seulement quand l'onglet est visible.
-- Après un refus (429), le serveur n'appelle plus Spotify le temps demandé
+- Après un refus (429), le serveur n'appelle plus cet endpoint le temps demandé
   (1 h au maximum).
-- `/api/top-artists`, `/api/top-tracks` et les stats agrégées sont mis en
-  cache 1h côté serveur (Next Data Cache), pour rester large sous les
-  limites de rate-limit de Spotify.
-- Les stats "Vue d'ensemble" (genre dominant, playlists, titres likés,
-  artistes suivis) sont des **vrais nombres** renvoyés par l'API.
-- La section "Historique d'écoute" (minutes réelles par artiste/titre/
-  album, streak, heatmap façon GitHub) n'existe pas nativement dans l'API
-  Spotify — comme stats.fm, on la construit nous-mêmes avec une petite
-  base de données (voir section dédiée plus bas).
+- **Les pochettes** viennent de l'oEmbed public de Spotify, sans token ni quota,
+  et sont retenues dans la base (`src/lib/covers.ts`).
 
 ## Prérequis
 
@@ -70,11 +68,11 @@ npm run dev
 Le token n'expire pas tant que tu ne révoques pas l'accès depuis ton compte
 Spotify (Apps connectées).
 
-## 5. Historique d'écoute façon stats.fm (optionnel)
+## 5. Historique d'écoute
 
 L'API Spotify ne donne ni minutes totales par artiste/titre, ni historique
 au-delà des 50 derniers titres joués. On reconstruit ça nous-mêmes avec une
-petite base **Turso (libSQL)**, alimentée de deux façons complémentaires :
+petite base SQLite (libSQL), alimentée de deux façons complémentaires :
 
 - **Suivi continu** : `/api/cron/poll-history` interroge "recently played"
   et enregistre les nouvelles écoutes. À appeler toutes les ~30 min pour ne
@@ -84,20 +82,19 @@ petite base **Turso (libSQL)**, alimentée de deux façons complémentaires :
   la durée du titre) pour avoir des stats profondes immédiatement au lieu
   d'attendre que le suivi continu s'accumule.
 
-### 5.1 Créer la base Turso
+### 5.1 La base
+
+Par défaut c'est un fichier, `./data/pulsar.db`, créé tout seul. Il lui faut un
+vrai disque : en production c'est un volume Docker monté sur `/app/data`.
+
+Sur un hébergeur sans disque persistant (Vercel), il faut une base
+[Turso](https://docs.turso.tech/cli/installation) :
 
 ```bash
-# https://docs.turso.tech/cli/installation
 turso db create pulsar
 turso db show pulsar --url          # -> TURSO_DATABASE_URL
 turso db tokens create pulsar       # -> TURSO_AUTH_TOKEN
 ```
-
-Ajoute les deux valeurs dans `.env.local` (et dans les variables d'env de
-prod). En dev, si tu laisses ces deux variables vides, l'app utilise
-automatiquement un fichier SQLite local (`./data/pulsar.db`) — pratique
-pour tester sans compte Turso, mais **ne marche pas sur Vercel** (pas de
-disque persistant) : Turso est obligatoire en prod sur Vercel.
 
 ### 5.2 Activer le suivi continu
 
@@ -115,9 +112,10 @@ disque persistant) : Turso est obligatoire en prod sur Vercel.
    la demande dans le mail que Spotify envoie. Le lien de téléchargement
    arrive quelques jours plus tard et **ne marche que 14 jours** :
    télécharge le zip tout de suite.
-2. Dézippe-le, mets `TURSO_DATABASE_URL` et `TURSO_AUTH_TOKEN` dans
-   `.env.local` (sinon le script écrit dans `./data/pulsar.db`, que le site
-   en prod ne lit pas), puis regarde d'abord ce qu'il va faire :
+2. Dézippe-le, puis regarde d'abord ce que le script va faire. Il écrit dans
+   `./data/pulsar.db`, ou dans Turso si `TURSO_DATABASE_URL` est défini : pour
+   la production, il faut donc le lancer sur la base du serveur (et en garder
+   une copie avant).
    ```bash
    npm run import:history -- ./chemin/vers/le/dossier --dry-run
    ```
@@ -162,6 +160,5 @@ gère très bien l'optimisation d'images (`next/image`) en self-hosted grâce
 ## Stack
 
 - Next.js 16 (App Router, TypeScript, Route Handlers)
-- Tailwind CSS v4 pour la mise en page, CSS custom pour les effets néon/3D
-- Turso (libSQL) pour l'historique d'écoute ; tout le reste est recalculé
-  à la volée depuis l'API Spotify avec du cache HTTP côté serveur
+- Tailwind CSS v4 pour la base, CSS à la main pour le reste (`globals.css`)
+- libSQL (SQLite) pour l'historique d'écoute et les pochettes

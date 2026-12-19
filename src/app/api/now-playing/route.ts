@@ -9,9 +9,7 @@ export async function GET() {
     });
   } catch (err) {
     console.error("[now-playing]", err);
-    return NextResponse.json(
-      { isPlaying: false, isLive: false, progressMs: 0, track: null },
-      { status: 200 }
-    );
+    // Not an empty answer: the page keeps showing what it already has.
+    return NextResponse.json({ error: "spotify unavailable" }, { status: 503 });
   }
 }

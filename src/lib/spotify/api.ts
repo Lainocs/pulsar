@@ -1,11 +1,8 @@
+import { getCovers } from "../covers";
+import { getHistory } from "../listening";
+import { trackHref } from "../format";
 import { getAccessToken } from "./token";
-import type {
-  CurrentlyPlaying,
-  SpotifyArtist,
-  SpotifyTrack,
-  StatsSummary,
-  TimeRange,
-} from "./types";
+import type { CurrentlyPlaying, SpotifyTrack } from "./types";
 
 const API_BASE = "https://api.spotify.com/v1";
 
@@ -18,33 +15,8 @@ const MAX_PAUSE_SECONDS = 3600;
 const pausedUntil = new Map<string, number>();
 const endpointOf = (path: string) => path.split("?")[0];
 
-// Last good answer per path. Spotify's app quota rejects calls in bursts
-// (QUOTA_EXCEEDED) while answering fine most of the time, so during a pause
-// or a failure the site shows the last known data instead of nothing.
-// Not for currently-playing: a stale "playing now" would be a lie.
-const lastGood = new Map<string, unknown>();
-const NO_STALE = ["/me/player/currently-playing"];
-
 async function spotifyFetch<T>(
-  path: string,
-  revalidateSeconds?: number
-): Promise<T | null> {
-  try {
-    const data = await spotifyFetchFresh<T>(path, revalidateSeconds);
-    lastGood.set(path, data);
-    return data;
-  } catch (err) {
-    if (lastGood.has(path) && !NO_STALE.some((p) => path.startsWith(p))) {
-      console.warn(`[spotify] serving last good answer for ${path}:`, String(err));
-      return lastGood.get(path) as T | null;
-    }
-    throw err;
-  }
-}
-
-async function spotifyFetchFresh<T>(
-  path: string,
-  revalidateSeconds?: number
+  path: string
 ): Promise<T | null> {
   if (Date.now() < (pausedUntil.get(endpointOf(path)) ?? 0)) {
     throw new Error(`Spotify API ${path} skipped: paused after a 429`);
@@ -54,9 +26,7 @@ async function spotifyFetchFresh<T>(
 
   const res = await fetch(`${API_BASE}${path}`, {
     headers: { Authorization: `Bearer ${accessToken}` },
-    ...(revalidateSeconds !== undefined
-      ? { next: { revalidate: revalidateSeconds } }
-      : { cache: "no-store" as const }),
+    cache: "no-store",
   });
 
   if (res.status === 204) return null; // e.g. nothing currently playing
@@ -122,17 +92,14 @@ async function fetchNowPlaying(): Promise<CurrentlyPlaying> {
     };
   }
 
-  // Nothing playing right now — fall back to the last played track so the
-  // widget never shows an empty state on a public profile.
-  // If that endpoint is refused, "nothing playing" is still a true answer.
+  // Nothing playing right now: show the last played track instead. If Spotify
+  // refuses that call, our own history knows it too, up to 30 minutes late.
   const recent = await spotifyFetch<{
     items: { played_at: string; track: SpotifyTrack }[];
   }>("/me/player/recently-played?limit=1").catch(() => null);
 
   const last = recent?.items?.[0];
-  if (!last) {
-    return { isPlaying: false, isLive: false, progressMs: 0, track: null };
-  }
+  if (!last) return getLastRecorded();
 
   return {
     isPlaying: false,
@@ -151,28 +118,25 @@ async function fetchNowPlaying(): Promise<CurrentlyPlaying> {
   };
 }
 
-export async function getTopArtists(
-  timeRange: TimeRange,
-  limit = 8,
-  revalidateSeconds = 3600
-): Promise<SpotifyArtist[]> {
-  const data = await spotifyFetch<{ items: SpotifyArtist[] }>(
-    `/me/top/artists?time_range=${timeRange}&limit=${limit}`,
-    revalidateSeconds
-  );
-  return data?.items ?? [];
-}
-
-export async function getTopTracks(
-  timeRange: TimeRange,
-  limit = 8,
-  revalidateSeconds = 3600
-): Promise<SpotifyTrack[]> {
-  const data = await spotifyFetch<{ items: SpotifyTrack[] }>(
-    `/me/top/tracks?time_range=${timeRange}&limit=${limit}`,
-    revalidateSeconds
-  );
-  return data?.items ?? [];
+/** The last play in our own history, for when Spotify doesn't answer. */
+export async function getLastRecorded(): Promise<CurrentlyPlaying> {
+  const last = (await getHistory()).plays.at(-1);
+  const base = { isPlaying: false, isLive: false, progressMs: 0 };
+  if (!last) return { ...base, track: null };
+  const covers = await getCovers([last.trackId]);
+  return {
+    ...base,
+    playedAt: last.playedAt,
+    track: {
+      id: last.trackId ?? "",
+      name: last.track,
+      artists: last.artist,
+      albumName: last.album ?? "",
+      albumImage: (last.trackId && covers.get(last.trackId)) || null,
+      durationMs: last.ms,
+      url: last.trackId ? trackHref(last.trackId) : "https://open.spotify.com",
+    },
+  };
 }
 
 export interface RecentPlay {
@@ -185,51 +149,4 @@ export async function getRecentlyPlayed(limit = 50): Promise<RecentPlay[]> {
     `/me/player/recently-played?limit=${limit}`
   );
   return (data?.items ?? []).map((item) => ({ playedAt: item.played_at, track: item.track }));
-}
-
-export async function getStatsSummary(
-  revalidateSeconds = 3600
-): Promise<StatsSummary> {
-  const [playlists, savedTracks, following, topArtistsForGenres, recentlyPlayed] =
-    await Promise.all([
-      spotifyFetch<{ total: number }>("/me/playlists?limit=1", revalidateSeconds),
-      spotifyFetch<{ total: number }>("/me/tracks?limit=1", revalidateSeconds),
-      spotifyFetch<{ artists: { total: number } }>(
-        "/me/following?type=artist&limit=1",
-        revalidateSeconds
-      ),
-      spotifyFetch<{ items: SpotifyArtist[] }>(
-        "/me/top/artists?time_range=long_term&limit=50",
-        revalidateSeconds
-      ),
-      spotifyFetch<{ items: { track: SpotifyTrack }[] }>(
-        "/me/player/recently-played?limit=50",
-        revalidateSeconds
-      ),
-    ]);
-
-  const genreCounts = new Map<string, number>();
-  for (const artist of topArtistsForGenres?.items ?? []) {
-    for (const genre of artist.genres ?? []) {
-      genreCounts.set(genre, (genreCounts.get(genre) ?? 0) + 1);
-    }
-  }
-  const genreBreakdown = [...genreCounts.entries()]
-    .map(([genre, count]) => ({ genre, count }))
-    .sort((a, b) => b.count - a.count)
-    .slice(0, 6);
-
-  const recentMs = (recentlyPlayed?.items ?? []).reduce(
-    (sum, item) => sum + item.track.duration_ms,
-    0
-  );
-
-  return {
-    topGenre: genreBreakdown[0]?.genre ?? null,
-    genreBreakdown,
-    playlistCount: playlists?.total ?? 0,
-    savedTrackCount: savedTracks?.total ?? 0,
-    followedArtistCount: following?.artists?.total ?? 0,
-    recentMinutes: Math.round(recentMs / 60000),
-  };
 }

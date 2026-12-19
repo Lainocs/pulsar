@@ -5,10 +5,9 @@ let client: Client | null = null;
 let migrated = false;
 
 /**
- * Turso (libSQL) in production — required on Vercel, where the filesystem
- * isn't persistent across requests. Falls back to a local SQLite file for
- * local dev or a VPS with a real disk, so you can try the history features
- * without creating a Turso database first.
+ * A SQLite file, ./data/pulsar.db, unless TURSO_DATABASE_URL is set. The file
+ * needs a real disk (production keeps it on a Docker volume); a host without
+ * one, like Vercel, needs Turso.
  */
 function getClient(): Client {
   if (client) return client;
@@ -44,6 +43,8 @@ async function migrate(db: Client) {
   `);
   await db.execute(`CREATE INDEX IF NOT EXISTS idx_plays_artist ON plays(artist_name)`);
   await db.execute(`CREATE INDEX IF NOT EXISTS idx_plays_played_at ON plays(played_at)`);
+  // Looked up once per album (see covers.ts). NULL = none found.
+  await db.execute(`CREATE TABLE IF NOT EXISTS covers (album_key TEXT PRIMARY KEY, url TEXT)`);
   migrated = true;
 }
 

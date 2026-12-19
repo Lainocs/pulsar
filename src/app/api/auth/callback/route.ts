@@ -1,15 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import { exchangeAuthorizationCode } from "@/lib/spotify/token";
 
+const escapeHtml = (text: string) =>
+  text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
 function htmlPage(body: string, status = 200) {
   return new NextResponse(
     `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Pulsar setup</title>
     <style>
-      body{background:#05060a;color:#eef1f8;font-family:ui-monospace,monospace;
+      body{background:#f3efe6;color:#1d1b17;font-family:Georgia,serif;
         max-width:640px;margin:60px auto;padding:0 24px;line-height:1.6;}
-      code,pre{background:#12141c;padding:2px 6px;border-radius:4px;word-break:break-all;}
-      pre{padding:16px;overflow-x:auto;}
-      h1{color:#00f0ff;}
+      code,pre{background:#e6e0d3;padding:2px 6px;word-break:break-all;white-space:pre-wrap;}
+      pre{padding:16px;}
     </style></head><body>${body}</body></html>`,
     { status, headers: { "Content-Type": "text/html; charset=utf-8" } }
   );
@@ -31,7 +33,7 @@ export async function GET(request: NextRequest) {
   }
 
   if (error) {
-    return htmlPage(`<h1>Autorisation refusée</h1><p>Spotify a renvoyé : <code>${error}</code></p>`, 400);
+    return htmlPage(`<h1>Autorisation refusée</h1><p>Spotify a renvoyé : <code>${escapeHtml(error)}</code></p>`, 400);
   }
   if (!code) {
     return htmlPage(`<h1>Code manquant</h1><p>Aucun paramètre <code>code</code> dans la redirection Spotify.</p>`, 400);
@@ -45,14 +47,14 @@ export async function GET(request: NextRequest) {
   try {
     const tokens = await exchangeAuthorizationCode(code, redirectUri);
     return htmlPage(`
-      <h1>✅ Autorisation réussie</h1>
-      <p>Copie cette valeur dans <code>SPOTIFY_REFRESH_TOKEN</code> (fichier <code>.env.local</code> en dev, variables d'environnement du projet sur Vercel/VPS), puis redémarre l'app :</p>
+      <h1>Autorisation réussie</h1>
+      <p>Copie cette valeur dans <code>SPOTIFY_REFRESH_TOKEN</code> (fichier <code>.env.local</code> en dev, variables d'environnement du projet sur l'hébergeur), puis redémarre l'app :</p>
       <pre>${tokens.refresh_token}</pre>
       <p>Scopes accordés : <code>${tokens.scope}</code></p>
       <p>Cette page n'enregistre rien nulle part — copie le token maintenant.</p>
     `);
   } catch (err) {
     console.error("[auth/callback]", err);
-    return htmlPage(`<h1>Échec de l'échange du code</h1><pre>${String(err)}</pre>`, 500);
+    return htmlPage(`<h1>Échec de l'échange du code</h1><pre>${escapeHtml(String(err))}</pre>`, 500);
   }
 }
