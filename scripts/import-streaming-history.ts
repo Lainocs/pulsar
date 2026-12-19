@@ -135,8 +135,12 @@ async function main() {
   const from = plays[0].playedAt;
   const to = plays[plays.length - 1].playedAt;
 
+  // The export rounds down to the second, polled plays keep milliseconds:
+  // without the extra second the export's last play would stay in twice.
+  const until = new Date(Date.parse(to) + 1000).toISOString();
+
   const db = await getDb();
-  const window = { sql: "FROM plays WHERE source = 'poll' AND played_at >= ? AND played_at <= ?", args: [from, to] };
+  const window = { sql: "FROM plays WHERE source = 'poll' AND played_at >= ? AND played_at < ?", args: [from, until] };
   const polled = await db.execute({ sql: `SELECT COUNT(*) AS n ${window.sql}`, args: window.args });
   const pollCount = Number(polled.rows[0]?.n ?? 0);
 
