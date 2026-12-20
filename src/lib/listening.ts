@@ -52,7 +52,14 @@ let loading: { version: string; value: Promise<History> } | null = null;
 async function load(version: string): Promise<History> {
   const db = await getDb();
   const { rows } = await db.execute(
-    `SELECT played_at, track_id, track_name, artist_name, album_name, ms_played, source FROM plays ORDER BY played_at`
+    // Up to the end of the import, the import is the only source: the poller
+    // always reads the last 50 plays, so after an import it records some of
+    // them a second time. The extra second is because the import's timestamps
+    // are rounded down.
+    `SELECT played_at, track_id, track_name, artist_name, album_name, ms_played, source FROM plays
+     WHERE source != 'poll' OR played_at > COALESCE(
+       (SELECT strftime('%Y-%m-%dT%H:%M:%fZ', MAX(played_at), '+1 second') FROM plays WHERE source = 'import'), '')
+     ORDER BY played_at`
   );
 
   const plays: Play[] = [];
